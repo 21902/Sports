@@ -56,6 +56,8 @@
   .btn.sm{padding:8px 14px;font-size:14px}
   .btn.ghost{background:#eef2f7;color:var(--navy)}
   .btn.ghost:hover{background:#e2e8f0}
+  .btn.navy{background:var(--navy-2)}
+  .btn.navy:hover{background:var(--navy)}
   .btn.danger{background:var(--err-l);color:var(--err)}
   .btn.danger:hover{background:#fecaca}
   .link{background:none;border:0;color:var(--pri);font:inherit;font-size:14px;cursor:pointer;text-decoration:underline}
@@ -205,7 +207,7 @@
           <input type="search" id="q" placeholder="ค้นหาชื่อ / เลขประจำตัว / เบอร์" oninput="renderRegs()">
           <button class="btn sm ghost" onclick="reload(true)">🔄 รีเฟรช</button>
           <button class="btn sm" onclick="exportCSV()">⬇ ดาวน์โหลด CSV</button>
-          <button class="btn sm" onclick="exportPDF()">🖨 ดาวน์โหลด PDF</button>
+          <button class="btn sm navy" onclick="exportPDF()">🖨 ดาวน์โหลด PDF</button>
         </div>
       </div>
       <p id="summary"></p>
@@ -454,6 +456,7 @@
     catch (e) { toast(e.message, 'err'); }
   }
 
+  /* ===== CSV ===== */
   function exportCSV() {
     const rows = [['เวลา','เลขประจำตัว','ชื่อ-นามสกุล','ชั้น','ห้อง','เพศ','เบอร์โทร','กีฬา'],
       ...filteredRegs().map(({ r }) => [r.timestamp, r.studentId, r.fullName, r.level, r.room, r.gender,
@@ -465,6 +468,80 @@
     a.download = 'รายชื่อผู้สมัครกีฬา.csv';
     a.click();
     URL.revokeObjectURL(a.href);
+  }
+
+  /* ===== PDF แยกตามกีฬา (ชื่อ ชั้น ห้อง เพศ) ===== */
+  function exportPDF() {
+    const list = filteredRegs().map(x => x.r);
+    if (!list.length) return toast('ไม่มีข้อมูลให้ดาวน์โหลด', 'err');
+
+    const w = window.open('', '_blank');
+    if (!w) return toast('เบราว์เซอร์บล็อกหน้าต่างใหม่ กรุณาอนุญาต Pop-up', 'err');
+
+    // จัดกลุ่มตามกีฬา เรียงตามลำดับในตารางกีฬา
+    const order = SPORTS.map(s => s.name);
+    const groups = {};
+    list.forEach(r => (groups[r.sportName] = groups[r.sportName] || []).push(r));
+    const names = Object.keys(groups).sort((a, b) => {
+      const ia = order.indexOf(a), ib = order.indexOf(b);
+      return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib);
+    });
+
+    // เรียงคนในกลุ่ม: ชั้น > ห้อง > เพศ > ชื่อ
+    const num = v => parseInt(String(v).replace(/\D/g, '')) || 0;
+    const sortRows = rows => rows.slice().sort((a, b) =>
+      num(a.level) - num(b.level) || num(a.room) - num(b.room) ||
+      String(a.gender).localeCompare(String(b.gender), 'th') ||
+      String(a.fullName).localeCompare(String(b.fullName), 'th'));
+
+    const today = new Date().toLocaleDateString('th-TH', { year: 'numeric', month: 'long', day: 'numeric' });
+
+    const sections = names.map(name => {
+      const rows = sortRows(groups[name]);
+      const m = rows.filter(r => r.gender === 'ชาย').length;
+      return `<section>
+        <h2>${esc(name)}</h2>
+        <p class="sub">ทั้งหมด ${rows.length} คน (ชาย ${m} · หญิง ${rows.length - m})</p>
+        <table>
+          <thead><tr><th class="no">ลำดับ</th><th>ชื่อ-นามสกุล</th><th>ชั้น</th><th>ห้อง</th><th>เพศ</th></tr></thead>
+          <tbody>${rows.map((r, i) => `<tr><td class="no">${i + 1}</td><td>${esc(r.fullName)}</td>
+            <td class="c">${esc(r.level)}</td><td class="c">${esc(r.room)}</td><td class="c">${esc(r.gender)}</td></tr>`).join('')}</tbody>
+        </table>
+      </section>`;
+    }).join('');
+
+    w.document.write(`<!DOCTYPE html><html lang="th"><head><meta charset="utf-8">
+      <title>รายชื่อผู้สมัครกีฬา</title>
+      <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;700&display=swap" rel="stylesheet">
+      <style>
+        @page{size:A4;margin:15mm}
+        body{font-family:'Sarabun',sans-serif;color:#000;font-size:15px;margin:0;
+             -webkit-print-color-adjust:exact;print-color-adjust:exact}
+        .top{text-align:center;margin-bottom:10px}
+        .top h1{margin:0;font-size:22px}
+        .top p{margin:2px 0;color:#444}
+        section{page-break-before:always}
+        section:first-of-type{page-break-before:auto}
+        h2{margin:14px 0 2px;font-size:19px}
+        .sub{margin:0 0 8px;color:#444}
+        table{width:100%;border-collapse:collapse}
+        th,td{border:1px solid #888;padding:5px 8px}
+        th{background:#eee}
+        tr{page-break-inside:avoid}
+        .no,.c{text-align:center}
+        .no{width:50px}
+      </style></head><body>
+      <div class="top">
+        <h1>รายชื่อนักเรียนที่สมัครกีฬา</h1>
+        <p>ข้อมูล ณ วันที่ ${today} · รวม ${list.length} คน · ${names.length} ประเภทกีฬา</p>
+      </div>
+      ${sections}
+      <script>
+        window.onload = () => (document.fonts ? document.fonts.ready : Promise.resolve())
+          .then(() => setTimeout(() => window.print(), 300));
+      <\/script>
+    </body></html>`);
+    w.document.close();
   }
 
   /* ===== Auto login เมื่อรีเฟรชหน้า ===== */
